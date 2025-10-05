@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Verkehrslage S-Bahn Rhein-Ruhr</title>
+<style>
+  /* Mobile-first, große Schrift für gute Lesbarkeit */
+  :root{
+    --accent: #0a7f3a;
+    --danger: #c33;
+    --muted: #666;
+    --card-bg: #f9f9f9;
+  }
+  html,body{height:100%;margin:0;font-family:Inter, "Segoe UI", Roboto, Arial, sans-serif;background:#fff;color:#111;font-size:1.8em;}
+  header{display:flex;align-items:center;gap:14px;padding:12px 16px;border-bottom:1px solid #e6e6e6}
+  h1{font-size:1.4em;margin:0}
+  .live-indicator{
+    width:34px;height:34px;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 18px rgba(10,127,58,0.28);
+    animation:blink 1.1s infinite, pulse 2.6s infinite;
+    flex:0 0 auto;
+  }
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.25}}
+  @keyframes pulse{0%{transform:scale(1)}50%{transform:scale(1.12)}100%{transform:scale(1)}}
+
+  main{padding:12px}
+  .meta-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;padding:0 4px}
+  .timestamp{font-size:0.75em;color:var(--muted)}
+
+  /* list of lines (mobile: stacked cards) */
+  .lines-list{display:flex;flex-direction:column;gap:12px}
+  .card{
+    background:var(--card-bg);border:1px solid #e6e6e6;border-radius:12px;padding:12px 14px;box-shadow:0 4px 12px rgba(0,0,0,0.03);
+    display:flex;flex-direction:column;gap:8px;cursor:pointer;
+    touch-action: manipulation;
+  }
+  .route{font-size:0.9em;color:var(--muted)}
+  .line-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .line-name{font-weight:700;font-size:1.2em}
+  .status-badge{font-size:0.9em;padding:6px 10px;border-radius:999px;background:#fff;border:1px solid #eee}
+  .status-good{color:green}
+  .status-delay{color:var(--danger)}
+  .note{font-size:0.9em;color:var(--muted)}
+
+  /* bottom sheet modal */
+  .backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.35);z-index:10000;align-items:flex-end;justify-content:center}
+  .sheet{width:100%;max-width:720px;background:#fff;border-radius:14px 14px 0 0;padding:18px;max-height:82vh;overflow:auto;box-shadow:0 -8px 40px rgba(0,0,0,0.25)}
+  .sheet .close{position:sticky;top:0;float:right;font-size:1.6em;cursor:pointer}
+  .sheet h2{margin:0 0 6px 0;font-size:1.1em}
+  .sheet .section{margin-top:12px}
+  .train{padding:10px;border-radius:8px;margin-bottom:10px;border:1px solid #f0f0f0;display:flex;flex-direction:column;gap:6px}
+  .train-row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .train-time{font-weight:700}
+  .train-status.onTime{color:green}
+  .train-status.delayed{color:orangered}
+  .train-status.cancelled{color:var(--danger)}
+  .composition{font-size:0.95em;color:var(--muted)}
+  .reserve{font-weight:700;color:var(--accent);margin-left:8px;font-size:0.9em}
+
+  /* icons (big + touch friendly) */
+  .icons{display:flex;gap:12px;margin-top:8px;flex-wrap:wrap}
+  .icon-btn{
+    display:inline-flex;align-items:center;justify-content:center;min-width:56px;height:56px;border-radius:12px;border:1px solid #eee;background:#fff;font-size:1.8em;
+    padding:8px;cursor:pointer;touch-action:manipulation;
+    transition:transform .12s,background .12s,box-shadow .12s;
+  }
+  .icon-btn:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,0.04)}
+  .icon-label{font-size:0.85em;color:var(--muted);margin-top:4px;text-align:center}
+
+  /* helper */
+  .small{font-size:0.85em;color:var(--muted)}
+
+  @media(min-width:900px){
+    main{max-width:1100px;margin:0 auto}
+    .lines-list{flex-direction:row;flex-wrap:wrap;gap:12px}
+    .card{width:calc(50% - 6px)}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="live-indicator" title="Live-Daten — Aktualisierung zur :30"></div>
+  <div>
+    <h1>Verkehrslage S-Bahn Rhein-Ruhr</h1>
+    <div class="small">Automatische Aktualisierung: immer zur 30. Minute jeder Stunde</div>
+  </div>
+</header>
+
+<main>
+  <div class="meta-row">
+    <div class="timestamp">Letztes Update: <span id="lastUpdate">—</span></div>
+    <div>
+      <button id="manualUpdate" style="font-size:0.9em;padding:8px 10px;border-radius:8px;border:1px solid #e6e6e6;background:#fff;cursor:pointer">Jetzt aktualisieren</button>
+      <span class="small" style="margin-left:8px">Nächste: <span id="nextUpdate">—</span></span>
+    </div>
+  </div>
+
+  <div class="lines-list" id="linesList" aria-live="polite"></div>
+</main>
+
+<!-- bottom sheet modal -->
+<div class="backdrop" id="backdrop" aria-hidden="true">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div style="display:flex;justify-content:flex-end"><button class="close" id="closeSheet" aria-label="Schließen">✕</button></div>
+    <h2 id="sheetTitle"></h2>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<!-- transient tooltip / info bubble -->
+<div id="infoBubble" style="display:none;position:fixed;z-index:12000;background:#222;color:#fff;padding:8px 10px;border-radius:8px;font-size:0.95em;max-width:70%;word-break:break-word"></div>
+
+<script>
+/* Final interactive S-Bahn dashboard (mobile-first)
+   Features:
+   - Lines list (S1..S89 plus S1X, S9X)
+   - Randomized realistic data; per-train independent delays
+   - Status computed from example trains (Pünktlich if all <5, Verspätet if any >=5, Ausfall if any cancelled)
+   - Trains generated relative to current time (+ offsets)
+   - Automatic update exactly at :30 each hour + manual update button
+   - S1X & S9X show "Reservierungspflichtig" + large icons (clickable) with info bubble
+*/
+
+const LINES = [
+  { id: "S1", route: "W-Westkreuz <> Mülheim Hbf" },
+  { id: "S2", route: "W-Ostkreuz <> Solingen-Mitte" },
+  { id: "S3", route: "W-Nordkreuz <> Schwelm Hbf" },
+  { id: "S4", route: "W-Nordkreuz <> W-Weberstraße" },
+  { id: "S5", route: "W-Ostkreuz <> Silschede" },
+  { id: "S6", route: "W-Nordkreuz <> W-Zoo" },
+  { id: "S7", route: "W-Wichelhausberg <> W-Beyenburg" },
+  { id: "S8", route: "Olpe Hbf <> Attendorn Hbf" },
+  { id: "S85", route: "Olpe Hbf <> Heiligenberg" },
+  { id: "S89", route: "Heiligenberg <> Drolshagen Süd" },
+  { id: "S9", route: "W-Nordkreuz <> Olpe Hbf" },
+  { id: "S10", route: "W-Barmen <> Wuppertal Hbf Süd" },
+  { id: "S11", route: "W-Dorp <> E-Kettwig Stausee" },
+  { id: "S19", route: "W-Barmen S <> W-Hbf Nord" },
+  { id: "S60", route: "W-Cronenberg <> W-Dorp" },
+  { id: "S68", route: "W-Nordkreuz <> W-Hesselnberg" },
+  { id: "S1X", route: "W-Nordkreuz <> Hattingen Hbf", oneCar: true },
+  { id: "S9X", route: "W-Nordkreuz <> Olpe Hbf", oneCar: true }
+];
+
+const REASONS = [
+  "Kurzfristiger Fahrzeugausfall",
+  "Kurzfristiger Personalausfall",
+  "Verspätung aus vorheriger Fahrt",
+  "Bauarbeiten",
+  "Störung an einer Weiche",
+  "Signalstörung",
+  "Polizeieinsatz",
+  "Notarzteinsatz",
+  "Feuerwehreinsatz",
+  "verspätete Bereitstellung des Zuges",
+  "Technische Störung am Zug",
+  "Technische Störung an einem anderen Zug",
+  "Verspätung eines vorausfahrenden Zuges",
+  "Warten auf Anschlussreisende",
+  "Streikauswirkungen"
+];
+
+// probabilities
+const PROB_CANCEL = 0.05;   // 5% cancellation chance per train
+const PROB_DELAY = 0.18;    // 18% chance per train to get a delay >=5
+
+const linesListEl = document.getElementById('linesList');
+const lastUpdateEl = document.getElementById('lastUpdate');
+const nextUpdateEl = document.getElementById('nextUpdate');
+const backdrop = document.getElementById('backdrop');
+const sheetTitle = document.getElementById('sheetTitle');
+const sheetContent = document.getElementById('sheetContent');
+const infoBubble = document.getElementById('infoBubble');
+
+let state = {}; // holds generated data per line
+let scheduledIntervalId = null;
+let scheduledTimeoutId = null;
+
+function randInt(min,max){ return Math.floor(Math.random()*(max-min+1))+min; }
+function choice(arr){ return arr[randInt(0,arr.length-1)]; }
+
+function minutesToNext30(){
+  const now = new Date();
+  const target = new Date(now);
+  target.setSeconds(0,0);
+  target.setMinutes(30);
+  if(now.getMinutes() > 30 || (now.getMinutes() === 30 && now.getSeconds() > 0)) target.setHours(target.getHours()+1);
+  return target - now;
+}
+
+function formatTimestamp(d){
+  return d.toLocaleString('de-DE', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+
+function generateTrainsForLine(line){
+  const now = new Date();
+  // choose 1-3 sample departures ahead: small offsets (5,15,30)
+  const possibleOffsets = [5,15,30];
+  const count = randInt(1,3);
+  const offsets = possibleOffsets.slice(0,count);
+  const trains = offsets.map(offset => {
+    const t = new Date(now.getTime() + offset*60000);
+    const time = t.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+    const isCancelled = Math.random() < PROB_CANCEL;
+    let delay = null;
+    let reason = '';
+    if(isCancelled){
+      delay = null;
+      reason = choice(REASONS);
+    } else {
+      if(Math.random() < PROB_DELAY){
+        delay = randInt(5,20); // delayed train
+        reason = choice(REASONS);
+      } else {
+        delay = randInt(0,4); // on-time small jitter
+        reason = '';
+      }
+    }
+    const wagons = line.oneCar ? 1 : randInt(1,3);
+    return { time, delay, reason, wagons, isCancelled };
+  });
+  return trains;
+}
+
+function deriveLineStatusFromTrains(trains){
+  // If any cancelled -> Ausfall
+  if(trains.some(t => t.isCancelled)) return { status: "Ausfall / Cancelled", severity: 3 };
+  // If any delay >= 5 -> Delayed
+  if(trains.some(t => t.delay !== null && t.delay >= 5)) return { status: "Verspätet / Delayed", severity: 2 };
+  // else punctual
+  return { status: "Pünktlich / On time", severity: 1 };
+}
+
+function generateAllData(){
+  const now = new Date();
+  const data = {};
+  LINES.forEach(line => {
+    const trains = generateTrainsForLine(line);
+    const lineStatus = deriveLineStatusFromTrains(trains);
+    data[line.id] = {
+      id: line.id,
+      route: line.route,
+      oneCar: !!line.oneCar,
+      status: lineStatus.status,
+      severity: lineStatus.severity,
+      note: lineStatus.status !== "Pünktlich / On time" ? (trains.find(t => t.isCancelled) ? choice(REASONS) : (trains.find(t => t.delay >= 5) ? choice(REASONS) : "")) : "Keine Störungen.",
+      trains,
+      updatedAt: now
+    };
+  });
+  return data;
+}
+
+function renderList(){
+  linesListEl.innerHTML = '';
+  Object.keys(state).forEach(id => {
+    const d = state[id];
+    const card = document.createElement('button');
+    card.className = 'card';
+    card.style.textAlign = 'left';
+    card.setAttribute('aria-label', `Details ${id}`);
+    // small summary: show first train status
+    const firstTrain = d.trains[0];
+    let summary = '';
+    if(firstTrain){
+      if(firstTrain.isCancelled) summary = 'Ausfall';
+      else if(firstTrain.delay >= 5) summary = `+${firstTrain.delay} Min`;
+      else summary = 'pünktlich';
+    }
+    card.innerHTML = `
+      <div class="route">${d.route}</div>
+      <div class="line-row">
+        <div class="line-name">${d.id}</div>
+        <div class="status-badge ${d.severity===1? 'status-good' : 'status-delay'}">${d.status}</div>
+      </div>
+      <div class="note small">${d.note}</div>
+    `;
+    card.onclick = ()=> openSheet(d.id);
+    linesListEl.appendChild(card);
+  });
+}
+
+function openSheet(lineId){
+  const d = state[lineId];
+  sheetTitle.textContent = `${d.id} — ${d.route}`;
+  // build content
+  let html = `<div class="section"><strong>Status:</strong> ${d.status}</div>`;
+  html += `<div class="section small"><strong>Hinweis:</strong> ${d.note}</div>`;
+  html += `<div class="section"><strong>Beispielfahrten (nächste):</strong></div>`;
+  d.trains.forEach(tr=>{
+    const cls = tr.isCancelled ? 'cancelled' : (tr.delay >= 5 ? 'delayed' : 'onTime');
+    const statusText = tr.isCancelled ? 'Ausfall / Cancelled' : (tr.delay >=5 ? `+${tr.delay} Min` : 'Pünktlich / On time');
+    html += `<div class="train">
+      <div class="train-row"><div class="train-time">${tr.time}</div><div class="train-status ${cls}">${statusText}</div></div>
+      <div class="composition">${'◻️'.repeat(tr.wagons)}${d.oneCar ? '<span class="reserve">Reservierungspflichtig</span>' : ''}</div>
+    `;
+    if(d.oneCar){
+      html += `<div class="icons">
+        <button class="icon-btn" data-tip="WiFi" aria-label="WiFi">🛜</button>
+        <button class="icon-btn" data-tip="WC" aria-label="WC">🚾</button>
+        <button class="icon-btn" data-tip="Handy-Bereich" aria-label="Handy-Bereich">📳</button>
+        <button class="icon-btn" data-tip="BordBistro, Am-Platz-Service" aria-label="BordBistro">🍽️</button>
+      </div>`;
+    }
+    html += `</div>`; // end train
+  });
+  sheetContent.innerHTML = html;
+
+  // attach icon click listeners for info bubble
+  sheetContent.querySelectorAll('.icon-btn').forEach(btn=>{
+    btn.onclick = (e)=>{
+      const tip = btn.getAttribute('data-tip') || '';
+      showInfoBubble(tip, e);
+    };
+  });
+
+  // show sheet
+  backdrop.style.display = 'flex';
+  backdrop.setAttribute('aria-hidden','false');
+  // focus management
+  document.getElementById('closeSheet').focus();
+}
+
+function closeSheet(){
+  backdrop.style.display = 'none';
+  backdrop.setAttribute('aria-hidden','true');
+}
+
+document.getElementById('closeSheet').addEventListener('click', closeSheet);
+backdrop.addEventListener('click', (ev)=>{
+  if(ev.target === backdrop) closeSheet();
+});
+document.addEventListener('keydown', (e)=>{ if(e.key==='Escape') closeSheet(); });
+
+function showInfoBubble(text, ev){
+  if(!text) return;
+  infoBubble.textContent = text;
+  infoBubble.style.display = 'block';
+  // position near the clicked element but inside viewport
+  const x = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : (ev.clientX || window.innerWidth/2);
+  const y = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : (ev.clientY || window.innerHeight/2);
+  // prefer above the touch point
+  const padding = 12;
+  infoBubble.style.left = Math.min(window.innerWidth - infoBubble.offsetWidth - padding, Math.max(padding, x + 8)) + 'px';
+  infoBubble.style.top = Math.max(padding, y - 70) + 'px';
+  // hide after 2.5s
+  setTimeout(()=>{ infoBubble.style.display = 'none'; }, 2500);
+}
+
+// update logic
+function performUpdate(trigger='manual'){
+  state = generateAllData();
+  renderList();
+  const now = new Date();
+  lastUpdateEl.textContent = formatTimestamp(now);
+  updateNextPlannedDisplay();
+  console.log(`[${trigger}] Aktualisierung um ${now.toISOString()}`);
+  // short flash animation on live indicator
+  const live = document.querySelector('.live-indicator');
+  if(live){
+    live.animate([{ transform: 'scale(1.18)'},{ transform:'scale(1)' }], { duration: 500 });
+  }
+}
+
+function generateAllData(){
+  const dataObj = {};
+  LINES.forEach(line => {
+    const trains = generateTrainsForLine(line);
+    const lineStatus = deriveLineStatusFromTrains(trains);
+    const note = lineStatus.status !== "Pünktlich / On time" ? (trains.find(t=>t.isCancelled)? choice(REASONS) : (trains.find(t=>t.delay>=5)? choice(REASONS) : "")) : "Keine Störungen.";
+    dataObj[line.id] = {
+      id: line.id,
+      route: line.route,
+      oneCar: !!line.oneCar,
+      status: lineStatus.status,
+      severity: lineStatus.severity,
+      note,
+      trains,
+      updatedAt: new Date()
+    };
+  });
+  return dataObj;
+}
+
+function updateNextPlannedDisplay(){
+  const now = new Date();
+  const next = new Date(now.getTime() + minutesToNext30());
+  nextUpdateEl.textContent = next.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'});
+}
+
+function scheduleUpdates(){
+  // clear any existing timers
+  if(scheduledTimeoutId) clearTimeout(scheduledTimeoutId);
+  if(scheduledIntervalId) clearInterval(scheduledIntervalId);
+  const ms = minutesToNext30();
+  const next = new Date(Date.now()+ms);
+  nextUpdateEl.textContent = next.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'});
+  scheduledTimeoutId = setTimeout(()=>{
+    performUpdate('scheduled');
+    // afterwards schedule every hour
+    scheduledIntervalId = setInterval(()=>performUpdate('scheduled'), 60*60*1000);
+    updateNextPlannedDisplay();
+  }, ms);
+}
+
+// manual update button
+document.getElementById('manualUpdate').addEventListener('click', ()=>performUpdate('manual'));
+
+// initial run and scheduling
+performUpdate('initial');
+scheduleUpdates();
+
+// autosync: ensure next planned display updates every minute (for UI freshness)
+setInterval(updateNextPlannedDisplay, 60000);
+
+// export for debugging (only in dev)
+window._s_bahn_state = state;
+
+</script>
+</body>
+</html>
